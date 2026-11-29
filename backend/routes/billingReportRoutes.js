@@ -48,6 +48,8 @@ router.get('/sales-reports/inactive-customer-groups', billingReportController.ex
 
 router.get('/sales-reports/ott-tag', billingReportController.exportOttTagReport);
 
+router.get('/sales-reports/dhiraagu-invoices', billingReportController.exportDhiraaguInvoiceReport);
+
 router.get("/hdcReportsClient", billingReportController.exportContactProfilesWithHdcClient);
 
 router.get("/hdcConsolidatedInvoice", billingReportController.exportConsolidatedContactProfilesWithHdcClient);

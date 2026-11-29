@@ -3,6 +3,7 @@ const salesCrmReportsService = require('../services/salesCrmReportsService');
 const organizationDeviceReportService = require('../services/organizationDeviceReportService');
 const inactiveCustomerGroupsReportService = require('../services/inactiveCustomerGroupsReportService');
 const ottTagReportService = require('../services/ottTagReportService');
+const dhiraaguInvoiceReportService = require('../services/dhiraaguInvoiceReportService');
 const { Parser } = require('json2csv');
 const { sendCsv } = require('../utils/sendCsv');
 
@@ -124,6 +125,45 @@ const exportOttTagReport = async (req, res) => {
     if (response.isCsv) {
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename=ott-tag-report.csv');
+      return sendCsv(res, response.csv);
+    }
+
+    return res.json({
+      data: response.data,
+      summary: response.summary,
+      pagination: response.pagination,
+    });
+  } catch (error) {
+    const status = error.statusCode || (error.message.includes('MongoDB') ? 503 : 500);
+    return res.status(status).json({ message: error.message });
+  }
+};
+
+const exportDhiraaguInvoiceReport = async (req, res) => {
+  try {
+    const {
+      startDate,
+      endDate,
+      crmName,
+      search,
+      page = 1,
+      limit = 20,
+      format = 'json',
+    } = req.query;
+
+    const response = await dhiraaguInvoiceReportService.exportDhiraaguInvoiceReport({
+      startDate,
+      endDate,
+      crmName,
+      search,
+      page,
+      limit,
+      format,
+    });
+
+    if (response.isCsv) {
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename=dhiraagu-invoice-reports.csv');
       return sendCsv(res, response.csv);
     }
 
@@ -1439,4 +1479,5 @@ module.exports = {
   exportSubscriptionStateReport,
   exportInactiveCustomerGroupsReport,
   exportOttTagReport,
+  exportDhiraaguInvoiceReport,
 }

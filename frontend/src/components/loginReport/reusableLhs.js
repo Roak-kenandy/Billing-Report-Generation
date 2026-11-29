@@ -72,6 +72,7 @@ const ReusableLhs = () => {
         { name: 'Subscription State Report', path: '/subscriptionState', icon: <DescriptionIcon /> },
         { name: 'Inactive Customer Groups', path: '/inactiveCustomerGroups', icon: <DescriptionIcon /> },
         { name: 'OTT Tag Report', path: '/ottTagReport', icon: <DescriptionIcon /> },
+        { name: 'Dhiraagu Invoice Reports', path: '/dhiraaguInvoiceReports', icon: <DescriptionIcon /> },
         { name: 'Bulk Account Termination', path: '/bulkAccountTermination', icon: <DescriptionIcon /> },
     ];
 

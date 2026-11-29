@@ -25,6 +25,7 @@ import ActiveSubscriptionCustomerReport from './components/loginReport/ActiveSub
 import SubscriptionStateReport from './components/loginReport/SubscriptionStateReport';
 import InactiveCustomerGroupsReport from './components/loginReport/InactiveCustomerGroupsReport';
 import OttTagReport from './components/loginReport/OttTagReport';
+import DhiraaguInvoiceReports from './components/loginReport/DhiraaguInvoiceReports';
 import BulkAccountTermination from './components/loginReport/BulkAccountTermination';
 import BulkService from './components/loginReport/BulkService';
 import HDCCustomerReports from './components/loginReport/hdcCustomerReports';
@@ -90,6 +91,7 @@ function App() {
         <Route path="subscriptionState" element={<SubscriptionStateReport />} />
         <Route path="inactiveCustomerGroups" element={<InactiveCustomerGroupsReport />} />
         <Route path="ottTagReport" element={<OttTagReport />} />
+        <Route path="dhiraaguInvoiceReports" element={<DhiraaguInvoiceReports />} />
         <Route path="bulkAccountTermination" element={<BulkAccountTermination />} />
         <Route path="bulkService" element={<BulkService/>} />
         <Route path="hdcCustomer" element={<HDCCustomerReports/>} />
