@@ -4,6 +4,7 @@ const organizationDeviceReportService = require('../services/organizationDeviceR
 const inactiveCustomerGroupsReportService = require('../services/inactiveCustomerGroupsReportService');
 const ottTagReportService = require('../services/ottTagReportService');
 const dhiraaguInvoiceReportService = require('../services/dhiraaguInvoiceReportService');
+const financeDisconnectedReportsService = require('../services/financeDisconnectedReportsService');
 const { Parser } = require('json2csv');
 const { sendCsv } = require('../utils/sendCsv');
 
@@ -138,6 +139,62 @@ const exportOttTagReport = async (req, res) => {
     return res.status(status).json({ message: error.message });
   }
 };
+
+const exportFinanceConnectionReport = (reportType, csvFilename) => async (req, res) => {
+  try {
+    const {
+      search = '',
+      startDate,
+      endDate,
+      atoll = '',
+      island = '',
+      page = 1,
+      limit = 10,
+      format = 'json',
+    } = req.query;
+
+    const response = await financeDisconnectedReportsService.exportReport({
+      reportType,
+      search,
+      startDate,
+      endDate,
+      atoll,
+      island,
+      page,
+      limit,
+      format,
+    });
+
+    if (format === 'csv' || response.isCsv) {
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename=${csvFilename}`);
+      return sendCsv(res, response.csv);
+    }
+
+    return res.json({
+      data: response.data,
+      pagination: response.pagination,
+    });
+  } catch (error) {
+    const status = error.statusCode || (String(error.message).includes('MongoDB') ? 503 : 500);
+    return res.status(status).json({ message: error.message });
+  }
+};
+
+const exportFinanceDisconnectedReport = exportFinanceConnectionReport(
+  'disconnected',
+  'disconnected-reports.csv'
+);
+
+const exportFinanceFutureDisconnectionReport = exportFinanceConnectionReport(
+  'future',
+  'future-disconnection-report.csv'
+);
+
+const exportFinanceActiveCustomerReport = exportFinanceConnectionReport(
+  'active',
+  'active-customer-report.csv'
+);
 
 const exportDhiraaguInvoiceReport = async (req, res) => {
   try {
@@ -1480,4 +1537,7 @@ module.exports = {
   exportInactiveCustomerGroupsReport,
   exportOttTagReport,
   exportDhiraaguInvoiceReport,
+  exportFinanceDisconnectedReport,
+  exportFinanceFutureDisconnectionReport,
+  exportFinanceActiveCustomerReport,
 }

@@ -51,6 +51,7 @@ const ReusableLhs = () => {
     const financialReportItems = [
         { name: 'Subscription Reports', path: '/subscription', icon: <DescriptionIcon /> },
         { name: 'Active Subscription Customer Report', path: '/activeSubscriptionCustomers', icon: <DescriptionIcon /> },
+        { name: 'Disconnected Reports', path: '/finance/disconnected-reports', icon: <DescriptionIcon /> },
         { name: 'Dealer Reports', path: '/dealer', icon: <PeopleIcon /> },
         { name: 'Collection Reports', path: '/collection', icon: <MonetizationOnIcon /> },
         { name: 'Bulk Uploads', path: '/bulkUploads', icon: <CloudUploadIcon /> },

@@ -34,6 +34,7 @@ import HdcConsolidatedReports from './components/loginReport/hdcConsolidatedRepo
 import OrderReports from './components/loginReport/OrderReports';
 import OrderInvoicesReports from './components/loginReport/OrderInvoicesReports';
 import VipCustomerReports from './components/loginReport/VipCustomerReports';
+import DisconnectedReports from './components/loginReport/DisconnectedReports';
 // import DealerInformation from './components/loginReport/DealerInformation';
 // import CustomerPurchaseReports from './components/loginReport/CustomerPurchaseDates';
 import RegistrationReports from './components/loginReport/RegistrationReports';
@@ -103,6 +104,7 @@ function App() {
         <Route path="orderReports" element={<OrderReports/>} />
         <Route path="orderInvoicesReports" element={<OrderInvoicesReports/>} />
         <Route path="vipCustomerReports" element={<VipCustomerReports/>} />
+        <Route path="finance/disconnected-reports" element={<DisconnectedReports />} />
         {/* <Route path="rbac/permissions" element={<RbacPermissions />} /> */}
         </Route>
         </Route>

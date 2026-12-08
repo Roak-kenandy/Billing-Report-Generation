@@ -50,6 +50,10 @@ router.get('/sales-reports/ott-tag', billingReportController.exportOttTagReport)
 
 router.get('/sales-reports/dhiraagu-invoices', billingReportController.exportDhiraaguInvoiceReport);
 
+router.get('/finance-reports/disconnected', billingReportController.exportFinanceDisconnectedReport);
+router.get('/finance-reports/future-disconnection', billingReportController.exportFinanceFutureDisconnectionReport);
+router.get('/finance-reports/active-customers', billingReportController.exportFinanceActiveCustomerReport);
+
 router.get("/hdcReportsClient", billingReportController.exportContactProfilesWithHdcClient);
 
 router.get("/hdcConsolidatedInvoice", billingReportController.exportConsolidatedContactProfilesWithHdcClient);
