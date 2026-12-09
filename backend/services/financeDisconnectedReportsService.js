@@ -115,6 +115,19 @@ const maldivesTodayStart = () => {
   return shifted - (shifted % 86400) - 5 * 3600;
 };
 
+const expirationWindow = (remainingDays) => {
+  const raw = String(remainingDays ?? '').trim();
+  if (!/^\d+$/.test(raw)) {
+    const err = new Error('Remaining days must be a whole number of 0 or more.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const days = Number(raw);
+  const today = Math.floor((Math.floor(Date.now() / 1000) + 5 * 3600) / 86400);
+  const start = (today + days) * 86400 - 5 * 3600;
+  return { start, end: start + 86399 };
+};
+
 const maldivesRange = (startDate, endDate) => {
   if (!startDate || !endDate) {
     const err = new Error('Start date and end date are required.');
@@ -222,7 +235,7 @@ const chosenFromPool = (matchExpr) => ({
   ],
 });
 
-const buildPipeline = (reportType, todayStart, range) => {
+const buildPipeline = (reportType, todayStart, { range = null, expiration = null } = {}) => {
   const pipeline = [];
 
   if (reportType === 'active') {
@@ -419,15 +432,22 @@ const buildPipeline = (reportType, todayStart, range) => {
     },
   });
 
-  // Keep rows whose subscription period overlaps the selected dates.
-  pipeline.push({
-    $match: {
-      $and: [
-        { $or: [{ from: null }, { from: { $lte: range.end } }] },
-        { $or: [{ to: null }, { to: { $exists: false } }, { to: { $gte: range.start } }] },
-      ],
-    },
-  });
+  if (reportType === 'active' && range) {
+    pipeline.push({
+      $match: {
+        $and: [
+          { $or: [{ from: null }, { from: { $lte: range.end } }] },
+          { $or: [{ to: null }, { to: { $exists: false } }, { to: { $gte: range.start } }] },
+        ],
+      },
+    });
+  }
+
+  if (reportType === 'future' && expiration) {
+    pipeline.push({
+      $match: { to: { $gte: expiration.start, $lte: expiration.end } },
+    });
+  }
 
   const sort = reportType === 'future'
     ? { to: 1, _id: 1 }
@@ -504,6 +524,7 @@ const exportReport = async ({
   search = '',
   startDate,
   endDate,
+  remainingDays,
   atoll = '',
   island = '',
   page = 1,
@@ -523,7 +544,10 @@ const exportReport = async ({
   const fields = COLUMNS[reportType];
   const contactMatch = buildContactMatch({ search, atoll, island });
   const hasContactFilter = Object.keys(contactMatch).length > 0;
-  const pipeline = buildPipeline(reportType, maldivesTodayStart(), maldivesRange(startDate, endDate));
+  const range = reportType === 'active' ? maldivesRange(startDate, endDate) : null;
+  const hasRemainingDays = reportType === 'future' && String(remainingDays ?? '').trim() !== '';
+  const expiration = hasRemainingDays ? expirationWindow(remainingDays) : null;
+  const pipeline = buildPipeline(reportType, maldivesTodayStart(), { range, expiration });
 
   if (hasContactFilter) {
     pipeline.push(CONTACT_LOOKUP, UNWIND_CONTACT, { $match: contactMatch });
