@@ -49,12 +49,14 @@ const TABS = [
     label: 'Future Disconnection',
     endpoint: 'finance-reports/future-disconnection',
     csvFilename: 'future-disconnection-report.csv',
-    description: 'Effective packages that expire today or later. Leave remaining days empty to see every customer, or enter 45 and click Filter to show only packages with 45 days left.',
+    description: '',
     columns: [
       'Address', 'City', 'Island', 'First Name', 'Middle Name', 'Last Name', 'Company Name',
       'Contact Code', 'Email Address', 'Phone', 'Account Balance', 'Wallet Balance', 'Account',
       'Service Provider', 'Tag 1', 'Contact Category', 'Subscription Period From Date',
       'Subscription Period To Date', 'Remaining Days Till Expiration',
+      'Future Remaining Days Till Expiration', 'Future Subscription Period From Date',
+      'Future Subscription Period To Date',
     ],
   },
   {
@@ -72,7 +74,7 @@ const TABS = [
   },
 ];
 
-const EMPTY_FILTERS = { search: '', atoll: '', island: '', startDate: '', endDate: '', remainingDays: '' };
+const EMPTY_FILTERS = { search: '', atoll: '', island: '', startDate: '', endDate: '', remainingDays: '', futureRemainingDays: '' };
 
 const DisconnectedReports = () => {
   const [tabIndex, setTabIndex] = useState(0);
@@ -82,6 +84,7 @@ const DisconnectedReports = () => {
   const [startDate, setStartDate] = useState(null);
   const [endDate, setEndDate] = useState(null);
   const [remainingDays, setRemainingDays] = useState('');
+  const [futureRemainingDays, setFutureRemainingDays] = useState('');
   const [loading, setLoading] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -114,6 +117,9 @@ const DisconnectedReports = () => {
     if (filters.endDate) url += `&endDate=${encodeURIComponent(filters.endDate)}`;
     if (filters.remainingDays !== '' && filters.remainingDays != null) {
       url += `&remainingDays=${encodeURIComponent(filters.remainingDays)}`;
+    }
+    if (filters.futureRemainingDays !== '' && filters.futureRemainingDays != null) {
+      url += `&futureRemainingDays=${encodeURIComponent(filters.futureRemainingDays)}`;
     }
     if (filters.search) url += `&search=${encodeURIComponent(filters.search)}`;
     if (filters.atoll) url += `&atoll=${encodeURIComponent(filters.atoll)}`;
@@ -177,8 +183,13 @@ const DisconnectedReports = () => {
       }
     }
     const daysValue = String(remainingDays).trim();
+    const futureDaysValue = String(futureRemainingDays).trim();
     if (tab.id === 'future' && daysValue !== '' && !/^\d+$/.test(daysValue)) {
-      setError('Remaining days must be a whole number, for example 45.');
+      setError('Remaining days must be a whole number, for example 7.');
+      return;
+    }
+    if (tab.id === 'future' && futureDaysValue !== '' && !/^\d+$/.test(futureDaysValue)) {
+      setError('Future remaining days must be a whole number, for example 37.');
       return;
     }
     const { atollName, islandName } = resolveLocation();
@@ -187,6 +198,7 @@ const DisconnectedReports = () => {
       startDate: tab.id === 'active' && startDate ? format(startDate, 'yyyy-MM-dd') : '',
       endDate: tab.id === 'active' && endDate ? format(endDate, 'yyyy-MM-dd') : '',
       remainingDays: tab.id === 'future' ? daysValue : '',
+      futureRemainingDays: tab.id === 'future' ? futureDaysValue : '',
       search: searchTerm.trim(),
       atoll: atollName,
       island: islandName,
@@ -199,6 +211,7 @@ const DisconnectedReports = () => {
     setStartDate(null);
     setEndDate(null);
     setRemainingDays('');
+    setFutureRemainingDays('');
     setSearchTerm('');
     setSelectedAtoll('');
     setSelectedIsland('');
@@ -214,6 +227,8 @@ const DisconnectedReports = () => {
     setTabIndex(nextIndex);
     setReports([]);
     setError('');
+    setRemainingDays('');
+    setFutureRemainingDays('');
     setPagination({ page: 1, limit: 10, totalItems: 0, totalPages: 0 });
     if (nextTab.id === 'active') {
       setFiltersApplied(false);
@@ -227,6 +242,7 @@ const DisconnectedReports = () => {
       startDate: '',
       endDate: '',
         remainingDays: '',
+        futureRemainingDays: '',
     });
     setFiltersApplied(true);
   };
@@ -281,7 +297,7 @@ const DisconnectedReports = () => {
         {TABS.map((item) => <Tab key={item.id} label={item.label} />)}
       </Tabs>
 
-      <Alert severity="info" sx={{ mb: 2 }}>{tab.description}</Alert>
+      {tab.description ? <Alert severity="info" sx={{ mb: 2 }}>{tab.description}</Alert> : null}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       <LocalizationProvider dateAdapter={AdapterDateFns}>
@@ -293,17 +309,30 @@ const DisconnectedReports = () => {
           </>
         )}
         {tab.id === 'future' && (
-          <TextField
-            label="Remaining Days Till Expiration"
-            type="number"
-            size="small"
-            value={remainingDays}
-            onChange={(e) => setRemainingDays(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') handleFilter(); }}
-            inputProps={{ min: 0 }}
-            placeholder="45"
-            sx={{ minWidth: 260 }}
-          />
+          <>
+            <TextField
+              label="Remaining Days Till Expiration"
+              type="number"
+              size="small"
+              value={remainingDays}
+              onChange={(e) => setRemainingDays(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleFilter(); }}
+              inputProps={{ min: 0 }}
+              placeholder="7"
+              sx={{ minWidth: 260 }}
+            />
+            <TextField
+              label="Future Remaining Days Till Expiration"
+              type="number"
+              size="small"
+              value={futureRemainingDays}
+              onChange={(e) => setFutureRemainingDays(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleFilter(); }}
+              inputProps={{ min: 0 }}
+              placeholder="37"
+              sx={{ minWidth: 300 }}
+            />
+          </>
         )}
         <TextField
           label="Search"

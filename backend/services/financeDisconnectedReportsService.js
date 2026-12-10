@@ -46,6 +46,9 @@ const COLUMNS = {
     'Subscription Period From Date',
     'Subscription Period To Date',
     'Remaining Days Till Expiration',
+    'Future Remaining Days Till Expiration',
+    'Future Subscription Period From Date',
+    'Future Subscription Period To Date',
   ],
   active: [
     'Status',
@@ -115,18 +118,143 @@ const maldivesTodayStart = () => {
   return shifted - (shifted % 86400) - 5 * 3600;
 };
 
-const expirationWindow = (remainingDays) => {
-  const raw = String(remainingDays ?? '').trim();
-  if (!/^\d+$/.test(raw)) {
-    const err = new Error('Remaining days must be a whole number of 0 or more.');
-    err.statusCode = 400;
-    throw err;
-  }
-  const days = Number(raw);
-  const today = Math.floor((Math.floor(Date.now() / 1000) + 5 * 3600) / 86400);
-  const start = (today + days) * 86400 - 5 * 3600;
-  return { start, end: start + 86399 };
+const numericValue = (fieldPath) => ({
+  $convert: {
+    input: {
+      $cond: [
+        { $isArray: fieldPath },
+        { $arrayElemAt: [fieldPath, 0] },
+        fieldPath,
+      ],
+    },
+    to: 'double',
+    onError: 0,
+    onNull: 0,
+  },
+});
+
+const packageDurationDaysExpr = {
+  $let: {
+    vars: {
+      count: numericValue('$duration'),
+      unit: { $toUpper: { $ifNull: ['$uot', ''] } },
+    },
+    in: {
+      $switch: {
+        branches: [
+          { case: { $and: [{ $gt: ['$$count', 0] }, { $eq: ['$$unit', 'DAY'] }] }, then: '$$count' },
+          { case: { $and: [{ $gt: ['$$count', 0] }, { $eq: ['$$unit', 'WEEK'] }] }, then: { $multiply: ['$$count', 7] } },
+          { case: { $and: [{ $gt: ['$$count', 0] }, { $eq: ['$$unit', 'MONTH'] }] }, then: { $multiply: ['$$count', 30] } },
+          { case: { $and: [{ $gt: ['$$count', 0] }, { $eq: ['$$unit', 'YEAR'] }] }, then: { $multiply: ['$$count', 365] } },
+        ],
+        default: 0,
+      },
+    },
+  },
 };
+
+const currentRemainingDaysExpr = (todayIndex) => ({
+  $subtract: [
+    { $floor: { $divide: [{ $add: ['$to', 5 * 3600] }, 86400] } },
+    todayIndex,
+  ],
+});
+
+const eligibleFuturePackageDaysExpr = {
+  $let: {
+    vars: {
+      packageDays: packageDurationDaysExpr,
+      packagePrice: numericValue('$price'),
+      accountBalance: numericValue('$contact.account.balance'),
+      creditLimit: numericValue('$contact.account.credit_limit'),
+      alreadyRenewed: {
+        $or: [
+          { $eq: ['$hasQueuedRenewal', true] },
+          {
+            $and: [
+              { $gt: ['$termEnd', 0] },
+              { $gt: ['$ratedUpTo', { $add: ['$termEnd', 86400] }] },
+            ],
+          },
+        ],
+      },
+    },
+    in: {
+      $cond: [
+        {
+          $and: [
+            { $not: ['$$alreadyRenewed'] },
+            { $gt: ['$$packageDays', 0] },
+            { $gt: ['$$packagePrice', 0] },
+            { $gte: [{ $subtract: ['$$creditLimit', '$$accountBalance'] }, '$$packagePrice'] },
+          ],
+        },
+        '$$packageDays',
+        0,
+      ],
+    },
+  },
+};
+
+const forecastStages = (todayIndex) => ([
+  CONTACT_LOOKUP,
+  UNWIND_CONTACT,
+  {
+    $addFields: {
+      currentRemainingDays: currentRemainingDaysExpr(todayIndex),
+      futurePackageDays: eligibleFuturePackageDaysExpr,
+    },
+  },
+  {
+    $addFields: {
+      futureRemainingDays: {
+        $cond: [
+          { $gt: ['$futurePackageDays', 0] },
+          { $add: ['$currentRemainingDays', '$futurePackageDays'] },
+          null,
+        ],
+      },
+      futureFrom: {
+        $cond: [
+          { $gt: ['$futurePackageDays', 0] },
+          {
+            $subtract: [
+              {
+                $multiply: [
+                  {
+                    $add: [
+                      { $floor: { $divide: [{ $add: ['$to', 5 * 3600] }, 86400] } },
+                      1,
+                    ],
+                  },
+                  86400,
+                ],
+              },
+              5 * 3600,
+            ],
+          },
+          null,
+        ],
+      },
+    },
+  },
+  {
+    $addFields: {
+      futureTo: {
+        $cond: [
+          { $gt: ['$futurePackageDays', 0] },
+          {
+            $add: [
+              '$futureFrom',
+              { $multiply: [{ $subtract: ['$futurePackageDays', 1] }, 86400] },
+            ],
+          },
+          null,
+        ],
+      },
+    },
+  },
+]);
 
 const maldivesRange = (startDate, endDate) => {
   if (!startDate || !endDate) {
@@ -235,7 +363,7 @@ const chosenFromPool = (matchExpr) => ({
   ],
 });
 
-const buildPipeline = (reportType, todayStart, { range = null, expiration = null } = {}) => {
+const buildPipeline = (reportType, todayStart, { range = null } = {}) => {
   const pipeline = [];
 
   if (reportType === 'active') {
@@ -280,6 +408,12 @@ const buildPipeline = (reportType, todayStart, { range = null, expiration = null
               state: '$$s.state',
               start: asSeconds('$$s.service_terms.start_date'),
               end: asSeconds({ $ifNull: ['$$s.service_terms.end_date', '$$s.rated_up_to_date'] }),
+              termEnd: asSeconds('$$s.service_terms.end_date'),
+              ratedUpTo: asSeconds('$$s.rated_up_to_date'),
+              duration: { $ifNull: ['$$s.service_terms.duration', '$$s.price_terms.billing_period_duration'] },
+              uot: { $ifNull: ['$$s.service_terms.uot', '$$s.price_terms.billing_period_uot'] },
+              price: '$$s.price_terms.price',
+              autoRenew: '$$s.termed_auto_renewed',
             },
           },
         },
@@ -391,7 +525,31 @@ const buildPipeline = (reportType, todayStart, { range = null, expiration = null
       },
       { $match: { 'pool.0': { $exists: true } } },
       { $addFields: { anchor: { $min: '$pool.end' } } },
-      { $addFields: { chosen: chosenFromPool({ $eq: ['$$s.end', '$anchor'] }) } }
+      { $addFields: { chosen: chosenFromPool({ $eq: ['$$s.end', '$anchor'] }) } },
+      {
+        $addFields: {
+          hasQueuedRenewal: {
+            $gt: [
+              {
+                $size: {
+                  $filter: {
+                    input: '$services',
+                    as: 's',
+                    cond: {
+                      $and: [
+                        { $not: { $in: ['$$s.state', ['CANCELLED', 'SWAPPED', 'DRAFT']] } },
+                        { $gte: ['$$s.start', '$chosen.end'] },
+                        { $gt: ['$$s.end', '$chosen.end'] },
+                      ],
+                    },
+                  },
+                },
+              },
+              0,
+            ],
+          },
+        },
+      }
     );
   } else {
     pipeline.push(
@@ -429,6 +587,15 @@ const buildPipeline = (reportType, todayStart, { range = null, expiration = null
       status: statusExpr || { $literal: '' },
       from: '$chosen.start',
       to: '$chosen.end',
+      ...(reportType === 'future' ? {
+        duration: '$chosen.duration',
+        uot: '$chosen.uot',
+        price: '$chosen.price',
+        autoRenew: '$chosen.autoRenew',
+        termEnd: '$chosen.termEnd',
+        ratedUpTo: '$chosen.ratedUpTo',
+        hasQueuedRenewal: 1,
+      } : {}),
     },
   });
 
@@ -440,12 +607,6 @@ const buildPipeline = (reportType, todayStart, { range = null, expiration = null
           { $or: [{ to: null }, { to: { $exists: false } }, { to: { $gte: range.start } }] },
         ],
       },
-    });
-  }
-
-  if (reportType === 'future' && expiration) {
-    pipeline.push({
-      $match: { to: { $gte: expiration.start, $lte: expiration.end } },
     });
   }
 
@@ -509,7 +670,10 @@ const mapRow = (row, reportType) => {
     return {
       ...base,
       'Subscription Period To Date': formatDay(row.to),
-      'Remaining Days Till Expiration': remainingDays(row.to),
+      'Remaining Days Till Expiration': row.currentRemainingDays ?? remainingDays(row.to),
+      'Future Remaining Days Till Expiration': row.futurePackageDays > 0 ? row.futureRemainingDays : '',
+      'Future Subscription Period From Date': formatDay(row.futureFrom),
+      'Future Subscription Period To Date': formatDay(row.futureTo),
     };
   }
 
@@ -525,6 +689,7 @@ const exportReport = async ({
   startDate,
   endDate,
   remainingDays,
+  futureRemainingDays,
   atoll = '',
   island = '',
   page = 1,
@@ -545,23 +710,47 @@ const exportReport = async ({
   const contactMatch = buildContactMatch({ search, atoll, island });
   const hasContactFilter = Object.keys(contactMatch).length > 0;
   const range = reportType === 'active' ? maldivesRange(startDate, endDate) : null;
-  const hasRemainingDays = reportType === 'future' && String(remainingDays ?? '').trim() !== '';
-  const expiration = hasRemainingDays ? expirationWindow(remainingDays) : null;
-  const pipeline = buildPipeline(reportType, maldivesTodayStart(), { range, expiration });
+  const parseDayFilter = (value, label) => {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+    if (!/^\d+$/.test(raw)) {
+      const err = new Error(`${label} must be a whole number of 0 or more.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    return Number(raw);
+  };
+  const currentDaysFilter = reportType === 'future' ? parseDayFilter(remainingDays, 'Remaining days') : null;
+  const futureDaysFilter = reportType === 'future' ? parseDayFilter(futureRemainingDays, 'Future remaining days') : null;
+  const todayIndex = Math.floor((Math.floor(Date.now() / 1000) + 5 * 3600) / 86400);
+  const pipeline = buildPipeline(reportType, maldivesTodayStart(), { range });
+  const needsForecastBeforePage = reportType === 'future' && (hasContactFilter || currentDaysFilter !== null || futureDaysFilter !== null);
 
-  if (hasContactFilter) {
+  if (hasContactFilter && reportType !== 'future') {
     pipeline.push(CONTACT_LOOKUP, UNWIND_CONTACT, { $match: contactMatch });
+  }
+  if (needsForecastBeforePage) {
+    pipeline.push(...forecastStages(todayIndex));
+    if (hasContactFilter) pipeline.push({ $match: contactMatch });
+    if (currentDaysFilter !== null) pipeline.push({ $match: { currentRemainingDays: currentDaysFilter } });
+    if (futureDaysFilter !== null) pipeline.push({ $match: { futureRemainingDays: futureDaysFilter } });
   }
 
   if (format === 'json') {
+    const pageStages = [{ $skip: skip }, { $limit: limitNum }];
+    if (reportType === 'future' && !needsForecastBeforePage) {
+      pageStages.push(...forecastStages(todayIndex));
+    } else if (!hasContactFilter && reportType !== 'future') {
+      pageStages.push(CONTACT_LOOKUP, UNWIND_CONTACT);
+    }
     pipeline.push({
       $facet: {
         meta: [{ $count: 'total' }],
-        data: hasContactFilter
-          ? [{ $skip: skip }, { $limit: limitNum }]
-          : [{ $skip: skip }, { $limit: limitNum }, CONTACT_LOOKUP, UNWIND_CONTACT],
+        data: pageStages,
       },
     });
+  } else if (reportType === 'future' && !needsForecastBeforePage) {
+    pipeline.push(...forecastStages(todayIndex));
   } else if (!hasContactFilter) {
     pipeline.push(CONTACT_LOOKUP, UNWIND_CONTACT);
   }
