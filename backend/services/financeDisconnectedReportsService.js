@@ -1,5 +1,4 @@
 const mongoose = require('mongoose');
-const { parse } = require('json2csv');
 const { isMongoConnected } = require('../config/db');
 
 const AGG_OPTS = { maxTimeMS: 600000, allowDiskUse: true };
@@ -709,7 +708,7 @@ const exportReport = async ({
   const fields = COLUMNS[reportType];
   const contactMatch = buildContactMatch({ search, atoll, island });
   const hasContactFilter = Object.keys(contactMatch).length > 0;
-  const range = reportType === 'active' ? maldivesRange(startDate, endDate) : null;
+  const range = null;
   const parseDayFilter = (value, label) => {
     const raw = String(value ?? '').trim();
     if (!raw) return null;
@@ -755,31 +754,78 @@ const exportReport = async ({
     pipeline.push(CONTACT_LOOKUP, UNWIND_CONTACT);
   }
 
+  if (format !== 'json') {
+    return { pipeline, fields, reportType };
+  }
+
   const raw = await mongoose.connection.db
     .collection('Subscriptions')
     .aggregate(pipeline, AGG_OPTS)
     .toArray();
 
-  if (format === 'json') {
-    const facet = raw[0] || { meta: [], data: [] };
-    const total = facet.meta?.[0]?.total || 0;
-    return {
-      data: (facet.data || []).map((row) => mapRow(row, reportType)),
-      pagination: {
-        page: pageNum,
-        limit: limitNum,
-        totalItems: total,
-        totalPages: total ? Math.ceil(total / limitNum) : 0,
-      },
-    };
-  }
+  const facet = raw[0] || { meta: [], data: [] };
+  const total = facet.meta?.[0]?.total || 0;
+  return {
+    data: (facet.data || []).map((row) => mapRow(row, reportType)),
+    pagination: {
+      page: pageNum,
+      limit: limitNum,
+      totalItems: total,
+      totalPages: total ? Math.ceil(total / limitNum) : 0,
+    },
+  };
+};
 
-  const rows = raw.map((row) => mapRow(row, reportType));
-  const csv = rows.length ? parse(rows, { fields }) : `${fields.join(',')}\n`;
-  return { csv, isCsv: true };
+const csvCell = (value) => {
+  const text = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+};
+
+const csvLine = (row, fields) => fields.map((field) => csvCell(row[field])).join(',');
+
+const streamReport = async (res, params) => {
+  const { pipeline, fields, reportType } = await exportReport({ ...params, format: 'csv' });
+  const writeLine = (line) => new Promise((resolve, reject) => {
+    const ok = res.write(line);
+    if (ok) {
+      resolve();
+      return;
+    }
+    const onDrain = () => {
+      res.removeListener('error', onError);
+      resolve();
+    };
+    const onError = (error) => {
+      res.removeListener('drain', onDrain);
+      reject(error);
+    };
+    res.once('drain', onDrain);
+    res.once('error', onError);
+  });
+
+  await writeLine(`${fields.map(csvCell).join(',')}\n`);
+  if (typeof res.flush === 'function') res.flush();
+
+  const cursor = mongoose.connection.db
+    .collection('Subscriptions')
+    .aggregate(pipeline, { ...AGG_OPTS, batchSize: 200 });
+
+  let written = 0;
+  for await (const doc of cursor) {
+    if (res.writableEnded || res.destroyed) {
+      await cursor.close();
+      return;
+    }
+    await writeLine(`${csvLine(mapRow(doc, reportType), fields)}\n`);
+    written += 1;
+    if (written % 100 === 0 && typeof res.flush === 'function') res.flush();
+  }
+  res.end();
 };
 
 module.exports = {
   exportReport,
+  streamReport,
   COLUMNS,
 };

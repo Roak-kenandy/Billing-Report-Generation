@@ -24,10 +24,6 @@ import {
 import { GetApp } from '@mui/icons-material';
 import FilterAltIcon from '@mui/icons-material/FilterAlt';
 import ClearIcon from '@mui/icons-material/Clear';
-import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
-import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
-import { DatePicker } from '@mui/x-date-pickers/DatePicker';
-import { format } from 'date-fns';
 import { getApiBaseUrl, getAuthHeaders } from '../../utils/auth';
 
 const TABS = [
@@ -64,7 +60,7 @@ const TABS = [
     label: 'Active Customer Report',
     endpoint: 'finance-reports/active-customers',
     csvFilename: 'active-customer-report.csv',
-    description: 'Customers with an effective or paused package whose period overlaps the selected dates. The period starts from the latest live package.',
+    description: 'Customers with an effective or paused package. The period starts from the latest live package.',
     columns: [
       'Status', 'Address', 'City', 'Island', 'First Name', 'Middle Name', 'Last Name',
       'Company Name', 'Contact Code', 'Email Address', 'Phone', 'Account Balance',
@@ -81,8 +77,6 @@ const DisconnectedReports = () => {
   const [reports, setReports] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 10, totalItems: 0, totalPages: 0 });
   const [searchTerm, setSearchTerm] = useState('');
-  const [startDate, setStartDate] = useState(null);
-  const [endDate, setEndDate] = useState(null);
   const [remainingDays, setRemainingDays] = useState('');
   const [futureRemainingDays, setFutureRemainingDays] = useState('');
   const [loading, setLoading] = useState(false);
@@ -172,16 +166,6 @@ const DisconnectedReports = () => {
   };
 
   const handleFilter = () => {
-    if (tab.id === 'active') {
-      if (!startDate || !endDate) {
-        setError('Start date and end date are required.');
-        return;
-      }
-      if (startDate > endDate) {
-        setError('Start date must be on or before the end date.');
-        return;
-      }
-    }
     const daysValue = String(remainingDays).trim();
     const futureDaysValue = String(futureRemainingDays).trim();
     if (tab.id === 'future' && daysValue !== '' && !/^\d+$/.test(daysValue)) {
@@ -195,8 +179,8 @@ const DisconnectedReports = () => {
     const { atollName, islandName } = resolveLocation();
     setError('');
     setAppliedFilters({
-      startDate: tab.id === 'active' && startDate ? format(startDate, 'yyyy-MM-dd') : '',
-      endDate: tab.id === 'active' && endDate ? format(endDate, 'yyyy-MM-dd') : '',
+      startDate: '',
+      endDate: '',
       remainingDays: tab.id === 'future' ? daysValue : '',
       futureRemainingDays: tab.id === 'future' ? futureDaysValue : '',
       search: searchTerm.trim(),
@@ -208,8 +192,6 @@ const DisconnectedReports = () => {
   };
 
   const handleClearFilter = () => {
-    setStartDate(null);
-    setEndDate(null);
     setRemainingDays('');
     setFutureRemainingDays('');
     setSearchTerm('');
@@ -219,21 +201,16 @@ const DisconnectedReports = () => {
     setReports([]);
     setError('');
     setPagination({ page: 1, limit: 10, totalItems: 0, totalPages: 0 });
-    setFiltersApplied(tab.id !== 'active');
+    setFiltersApplied(true);
   };
 
   const handleTabChange = (_, nextIndex) => {
-    const nextTab = TABS[nextIndex];
     setTabIndex(nextIndex);
     setReports([]);
     setError('');
     setRemainingDays('');
     setFutureRemainingDays('');
     setPagination({ page: 1, limit: 10, totalItems: 0, totalPages: 0 });
-    if (nextTab.id === 'active') {
-      setFiltersApplied(false);
-      return;
-    }
     const { atollName, islandName } = resolveLocation();
     setAppliedFilters({
       search: searchTerm.trim(),
@@ -300,14 +277,7 @@ const DisconnectedReports = () => {
       {tab.description ? <Alert severity="info" sx={{ mb: 2 }}>{tab.description}</Alert> : null}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-      <LocalizationProvider dateAdapter={AdapterDateFns}>
       <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mb: 2, p: 2, backgroundColor: '#fff', borderRadius: 2 }}>
-        {tab.id === 'active' && (
-          <>
-            <DatePicker label="Start Date *" value={startDate} onChange={setStartDate} slotProps={{ textField: { size: 'small', required: true } }} />
-            <DatePicker label="End Date *" value={endDate} onChange={setEndDate} slotProps={{ textField: { size: 'small', required: true } }} />
-          </>
-        )}
         {tab.id === 'future' && (
           <>
             <TextField
@@ -375,7 +345,6 @@ const DisconnectedReports = () => {
           {!filtersApplied ? '' : loading ? 'Loading...' : `${pagination.totalItems.toLocaleString()} customers`}
         </Typography>
       </Box>
-      </LocalizationProvider>
 
       <Box sx={{ flex: 1, overflow: 'hidden', borderRadius: 2, backgroundColor: '#fff' }}>
         <TableContainer component={Paper} sx={{ height: '100%', overflow: 'auto' }}>
@@ -393,9 +362,7 @@ const DisconnectedReports = () => {
               {!filtersApplied ? (
                 <TableRow>
                   <TableCell colSpan={tab.columns.length} align="center" sx={{ py: 4 }}>
-                    {tab.id === 'future'
-                      ? 'Enter remaining days, for example 45, then click Filter.'
-                      : 'Choose a start date and an end date, then click Filter.'}
+                    Enter the filters you want, then click Filter.
                   </TableCell>
                 </TableRow>
               ) : loading ? (

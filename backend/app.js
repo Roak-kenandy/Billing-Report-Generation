@@ -16,7 +16,7 @@ app.use(
     level: 6,
     threshold: 1024,
     filter: (req, res) => {
-      if (req.headers['x-no-compression']) {
+      if (req.headers['x-no-compression'] || req.query?.format === 'csv') {
         return false;
       }
       return compression.filter(req, res);

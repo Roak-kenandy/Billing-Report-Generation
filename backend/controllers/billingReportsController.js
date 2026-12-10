@@ -155,6 +155,27 @@ const exportFinanceConnectionReport = (reportType, csvFilename) => async (req, r
       format = 'json',
     } = req.query;
 
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename=${csvFilename}`);
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.socket) req.socket.setTimeout(0);
+      res.setTimeout(0);
+      res.flushHeaders();
+      await financeDisconnectedReportsService.streamReport(res, {
+        reportType,
+        search,
+        startDate,
+        endDate,
+        remainingDays,
+        futureRemainingDays,
+        atoll,
+        island,
+      });
+      return;
+    }
+
     const response = await financeDisconnectedReportsService.exportReport({
       reportType,
       search,
@@ -169,17 +190,15 @@ const exportFinanceConnectionReport = (reportType, csvFilename) => async (req, r
       format,
     });
 
-    if (format === 'csv' || response.isCsv) {
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', `attachment; filename=${csvFilename}`);
-      return sendCsv(res, response.csv);
-    }
-
     return res.json({
       data: response.data,
       pagination: response.pagination,
     });
   } catch (error) {
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
     const status = error.statusCode || (String(error.message).includes('MongoDB') ? 503 : 500);
     return res.status(status).json({ message: error.message });
   }
