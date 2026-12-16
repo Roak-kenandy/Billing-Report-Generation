@@ -2,6 +2,7 @@ const bulkUploadService = require('../services/bulkUploadService');
 const bulkCancelCardSubscriptionService = require('../services/bulkCancelCardSubscriptionService');
 const bulkDhiraaguCreationService = require('../services/bulkDhiraaguCreationService');
 const bulkAccountTerminationService = require('../services/bulkAccountTerminationService');
+const packageRestoreService = require('../services/packageRestoreService');
 const CRM_BASE_URL = process.env.CRM_BASE_URL;
 const CRM_CONTACT_BASE_URL = process.env.CRM_CONTACT_BASE_URL;
 const API_KEY = process.env.CRM_API_KEY;
@@ -323,7 +324,7 @@ const getUserRoles = (user) => {
 
 const requireTerminationRole = (req, res) => {
     if (getUserRoles(req.user).some((role) => TERMINATION_ROLES.includes(role))) return true;
-    res.status(403).json({ message: 'Only Admin or Sales users can terminate accounts' });
+    res.status(403).json({ message: 'Only Admin or Sales users can run this action' });
     return false;
 };
 
@@ -590,6 +591,58 @@ const updateContactAddress = async (req, res) => {
     return res.status(200).json({ status: true });
     }
 };
+
+const previewPackageRestore = async (req, res) => {
+    if (!requireTerminationRole(req, res)) return;
+    req.setTimeout(10 * 60 * 1000);
+    try {
+        const validationError = validateBulkUploadFile(req.file);
+        if (validationError) return res.status(400).json({ message: validationError });
+        const preview = await packageRestoreService.createPreview(req.file.buffer, req.file.originalname);
+        return res.status(200).json(preview);
+    } catch (error) {
+        console.error('Package restore preview error:', error);
+        return sendServiceError(res, error);
+    }
+};
+
+const downloadPackageRestorePreview = (req, res) => {
+    const csv = packageRestoreService.getPreviewCsv(req.params.previewId);
+    if (csv === null) return res.status(404).json({ message: 'Preview expired or not found' });
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename=package-restore-preview.csv');
+    return res.send(csv);
+};
+
+const startPackageRestore = async (req, res) => {
+    if (!requireTerminationRole(req, res)) return;
+    try {
+        const { previewId } = req.body || {};
+        if (!previewId) return res.status(400).json({ message: 'previewId is required' });
+        const job = await packageRestoreService.startJob({
+            previewId,
+            startedBy: req.user?.email || req.user?.userId || '',
+        });
+        return res.status(202).json(job);
+    } catch (error) {
+        return sendServiceError(res, error);
+    }
+};
+
+const getPackageRestoreJob = (req, res) => {
+    const job = packageRestoreService.getJob(req.params.jobId);
+    if (!job) return res.status(404).json({ message: 'Restore job not found' });
+    return res.json(job);
+};
+
+const downloadPackageRestoreResults = (req, res) => {
+    const csv = packageRestoreService.getJobResultsCsv(req.params.jobId);
+    if (csv === null) return res.status(404).json({ message: 'Restore job not found' });
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename=package-restore-results-${req.params.jobId}.csv`);
+    return res.send(csv);
+};
+
 module.exports = {
     uploadContacts,
     createBulkOperation,
@@ -616,4 +669,9 @@ module.exports = {
     getBulkAccountTerminationJob,
     stopBulkAccountTerminationJob,
     downloadBulkAccountTerminationResults,
+    previewPackageRestore,
+    downloadPackageRestorePreview,
+    startPackageRestore,
+    getPackageRestoreJob,
+    downloadPackageRestoreResults,
 };

@@ -57,6 +57,7 @@ const ReusableLhs = () => {
         { name: 'Bulk Uploads', path: '/bulkUploads', icon: <CloudUploadIcon /> },
         { name: 'Bulk Dealer Uploads', path: '/bulkDealerUploads', icon: <CloudUploadIcon /> },
         { name: 'Manual Journal Reports', path: '/manualJournal', icon: <BookIcon /> },
+        { name: 'Account Credit Transfers', path: '/accountCreditTransfers', icon: <BookIcon /> },
         { name: 'Invoice Reports', path: '/invoiceReports', icon: <DescriptionIcon /> },
         { name: 'HDC Reports', path: '/hdcReports', icon: <DescriptionIcon /> },
         { name: 'Organization Device Report', path: '/organizationDeviceReport', icon: <DescriptionIcon /> },
@@ -70,11 +71,14 @@ const ReusableLhs = () => {
     const salesReportItems = [
         { name: 'Service Request Reports', path: '/serviceRequest', icon: <SupportAgentIcon /> },
         { name: 'Customer Reports', path: '/customerReports', icon: <SupportAgentIcon /> },
+        { name: 'Account Status', path: '/activeAccounts', icon: <PeopleIcon /> },
         { name: 'Subscription State Report', path: '/subscriptionState', icon: <DescriptionIcon /> },
         { name: 'Inactive Customer Groups', path: '/inactiveCustomerGroups', icon: <DescriptionIcon /> },
+        { name: 'Six Month & FIFA Report', path: '/sixMonthSubscriptionReport', icon: <DescriptionIcon /> },
         { name: 'OTT Tag Report', path: '/ottTagReport', icon: <DescriptionIcon /> },
         { name: 'Dhiraagu Invoice Reports', path: '/dhiraaguInvoiceReports', icon: <DescriptionIcon /> },
         { name: 'Bulk Account Termination', path: '/bulkAccountTermination', icon: <DescriptionIcon /> },
+        { name: 'Restore Original Packages', path: '/packageRestore', icon: <CloudUploadIcon /> },
     ];
 
         const rbacReportItems = [

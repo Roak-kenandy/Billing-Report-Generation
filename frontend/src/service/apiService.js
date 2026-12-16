@@ -173,6 +173,30 @@ const stopBulkAccountTerminationJob = async (jobId) => {
     return response.data;
 };
 
+const previewPackageRestore = async (file) => uploadBulkFile('package-restore/preview', file);
+
+const startPackageRestore = async (previewId) => {
+    const response = await axios.post(`${baseUrl}/package-restore/jobs`, { previewId });
+    return response.data;
+};
+
+const getPackageRestoreJob = async (jobId) => {
+    const response = await axios.get(`${baseUrl}/package-restore/jobs/${jobId}`);
+    return response.data;
+};
+
+const downloadPackageRestoreCsv = async (path, fileName) => {
+    const response = await axios.get(`${baseUrl}/package-restore/${path}`, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(response.data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', fileName);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+};
+
 const downloadBulkAccountTerminationCsv = async (path, fileName) => {
     const response = await axios.get(`${baseUrl}/bulk-account-termination/${path}`, { responseType: 'blob' });
     const url = window.URL.createObjectURL(response.data);
@@ -203,4 +227,8 @@ export {
     listBulkAccountTerminationJobs,
     stopBulkAccountTerminationJob,
     downloadBulkAccountTerminationCsv,
+    previewPackageRestore,
+    startPackageRestore,
+    getPackageRestoreJob,
+    downloadPackageRestoreCsv,
 };

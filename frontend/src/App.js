@@ -10,6 +10,7 @@ import DealerReport from "./components/loginReport/DealerReport";
 import CollectionReport from "./components/loginReport/Collection";
 import ServiceRequestReport from "./components/loginReport/ServiceRequestReport";
 import ManualJournalReport from "./components/loginReport/ManualJournalReport";
+import AccountCreditTransfers from "./components/loginReport/AccountCreditTransfers";
 import RbacRoles from "./components/loginReport/RbacRoles";
 import BulkUploads from "./components/loginReport/BulkUploads";
 import BulkDealerUploads from "./components/loginReport/BulkDealerUploads";
@@ -24,9 +25,12 @@ import OrganizationDeviceReport from './components/loginReport/OrganizationDevic
 import ActiveSubscriptionCustomerReport from './components/loginReport/ActiveSubscriptionCustomerReport';
 import SubscriptionStateReport from './components/loginReport/SubscriptionStateReport';
 import InactiveCustomerGroupsReport from './components/loginReport/InactiveCustomerGroupsReport';
+import SixMonthSubscriptionReport from './components/loginReport/SixMonthSubscriptionReport';
 import OttTagReport from './components/loginReport/OttTagReport';
 import DhiraaguInvoiceReports from './components/loginReport/DhiraaguInvoiceReports';
+import ActiveAccountsReport from './components/loginReport/ActiveAccountsReport';
 import BulkAccountTermination from './components/loginReport/BulkAccountTermination';
+import PackageRestore from './components/loginReport/PackageRestore';
 import BulkService from './components/loginReport/BulkService';
 import HDCCustomerReports from './components/loginReport/hdcCustomerReports';
 import HdcCustomerInvocieReports from './components/loginReport/hdcCustomerInvoiceReports';
@@ -76,6 +80,7 @@ function App() {
         <Route path="collection" element={<CollectionReport />} />
         <Route path="serviceRequest" element={<ServiceRequestReport />} />
         <Route path="manualJournal" element={<ManualJournalReport />} />
+        <Route path="accountCreditTransfers" element={<AccountCreditTransfers />} />
         <Route path="mtv/registered" element={<MtvRegisteredCustomer />} />
         <Route path="rbac/roles" element={<RbacRoles />} />
         <Route path="mtv/registered/counts" element={<ReferralCountReports />} />
@@ -91,9 +96,12 @@ function App() {
         <Route path="activeSubscriptionCustomers" element={<ActiveSubscriptionCustomerReport />} />
         <Route path="subscriptionState" element={<SubscriptionStateReport />} />
         <Route path="inactiveCustomerGroups" element={<InactiveCustomerGroupsReport />} />
+        <Route path="sixMonthSubscriptionReport" element={<SixMonthSubscriptionReport />} />
         <Route path="ottTagReport" element={<OttTagReport />} />
         <Route path="dhiraaguInvoiceReports" element={<DhiraaguInvoiceReports />} />
+        <Route path="activeAccounts" element={<ActiveAccountsReport />} />
         <Route path="bulkAccountTermination" element={<BulkAccountTermination />} />
+        <Route path="packageRestore" element={<PackageRestore />} />
         <Route path="bulkService" element={<BulkService/>} />
         <Route path="hdcCustomer" element={<HDCCustomerReports/>} />
         <Route path="hdcCustomerInvoiceReports" element={<HdcCustomerInvocieReports/>} />

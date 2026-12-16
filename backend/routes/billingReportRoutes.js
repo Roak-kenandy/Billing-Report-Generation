@@ -46,6 +46,8 @@ router.get('/sales-reports/subscription-state', billingReportController.exportSu
 
 router.get('/sales-reports/inactive-customer-groups', billingReportController.exportInactiveCustomerGroupsReport);
 
+router.get('/sales-reports/six-month-subscription', billingReportController.exportSixMonthSubscriptionReport);
+
 router.get('/sales-reports/ott-tag', billingReportController.exportOttTagReport);
 
 router.get('/sales-reports/dhiraagu-invoices', billingReportController.exportDhiraaguInvoiceReport);
@@ -53,6 +55,8 @@ router.get('/sales-reports/dhiraagu-invoices', billingReportController.exportDhi
 router.get('/finance-reports/disconnected', billingReportController.exportFinanceDisconnectedReport);
 router.get('/finance-reports/future-disconnection', billingReportController.exportFinanceFutureDisconnectionReport);
 router.get('/finance-reports/active-customers', billingReportController.exportFinanceActiveCustomerReport);
+
+router.get('/sales-reports/active-accounts', billingReportController.exportActiveAccountsReport);
 
 router.get("/hdcReportsClient", billingReportController.exportContactProfilesWithHdcClient);
 
@@ -86,6 +90,8 @@ router.get('/getQueueData', billingReportController.getQueueData);
 router.get('/getServicerequestReports', billingReportController.serviceRequestReports);
 
 router.get('/getManualJournalReports', billingReportController.exportManualJournalReports);
+
+router.get('/account-credit-transfers', billingReportController.exportAccountTransferReport);
 
 router.get('/getDealerNames', billingReportController.getDealerNames);
 
@@ -122,6 +128,12 @@ router.post('/bulk-account-termination/jobs', bulkUploadController.startBulkAcco
 router.get('/bulk-account-termination/jobs/:jobId', bulkUploadController.getBulkAccountTerminationJob);
 router.post('/bulk-account-termination/jobs/:jobId/stop', bulkUploadController.stopBulkAccountTerminationJob);
 router.get('/bulk-account-termination/jobs/:jobId/results.csv', bulkUploadController.downloadBulkAccountTerminationResults);
+
+router.post('/package-restore/preview', memoryUpload.single('file'), bulkUploadController.previewPackageRestore);
+router.get('/package-restore/preview/:previewId/csv', bulkUploadController.downloadPackageRestorePreview);
+router.post('/package-restore/jobs', bulkUploadController.startPackageRestore);
+router.get('/package-restore/jobs/:jobId', bulkUploadController.getPackageRestoreJob);
+router.get('/package-restore/jobs/:jobId/results.csv', bulkUploadController.downloadPackageRestoreResults);
 
 //MTV Registered Customer
 router.get('/mtv/registered', billingReportController.mtvRegisteredCustomer);

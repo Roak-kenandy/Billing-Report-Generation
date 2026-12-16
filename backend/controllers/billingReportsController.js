@@ -2,9 +2,12 @@ const billingReportService = require('../services/billingReportServices');
 const salesCrmReportsService = require('../services/salesCrmReportsService');
 const organizationDeviceReportService = require('../services/organizationDeviceReportService');
 const inactiveCustomerGroupsReportService = require('../services/inactiveCustomerGroupsReportService');
+const sixMonthSubscriptionReportService = require('../services/sixMonthSubscriptionReportService');
 const ottTagReportService = require('../services/ottTagReportService');
 const dhiraaguInvoiceReportService = require('../services/dhiraaguInvoiceReportService');
 const financeDisconnectedReportsService = require('../services/financeDisconnectedReportsService');
+const accountTransferReportService = require('../services/accountTransferReportService');
+const activeAccountsReportService = require('../services/activeAccountsReportService');
 const { Parser } = require('json2csv');
 const { sendCsv } = require('../utils/sendCsv');
 
@@ -87,6 +90,36 @@ const exportInactiveCustomerGroupsReport = async (req, res) => {
     if (response.isCsv) {
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename=inactive-customer-groups-report.csv');
+      return sendCsv(res, response.csv);
+    }
+
+    return res.json({
+      data: response.data,
+      summary: response.summary,
+      pagination: response.pagination,
+    });
+  } catch (error) {
+    const status = error.statusCode || (error.message.includes('MongoDB') ? 503 : 500);
+    return res.status(status).json({ message: error.message });
+  }
+};
+
+const exportSixMonthSubscriptionReport = async (req, res) => {
+  try {
+    const { category, search, balance, refresh, page = 1, limit = 20, format = 'json' } = req.query;
+    const response = await sixMonthSubscriptionReportService.exportSixMonthSubscriptionReport({
+      category,
+      search,
+      balance,
+      refresh,
+      page,
+      limit,
+      format,
+    });
+
+    if (response.isCsv) {
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename=six-month-and-fifa-report.csv');
       return sendCsv(res, response.csv);
     }
 
@@ -246,6 +279,68 @@ const exportDhiraaguInvoiceReport = async (req, res) => {
       res.setHeader('Content-Disposition', 'attachment; filename=dhiraagu-invoice-reports.csv');
       return sendCsv(res, response.csv);
     }
+
+    return res.json({
+      data: response.data,
+      summary: response.summary,
+      pagination: response.pagination,
+    });
+  } catch (error) {
+    const status = error.statusCode || (error.message.includes('MongoDB') ? 503 : 500);
+    return res.status(status).json({ message: error.message });
+  }
+};
+
+const exportAccountTransferReport = async (req, res) => {
+  try {
+    const { startDate, endDate, search, page = 1, limit = 20, format = 'json' } = req.query;
+    const response = await accountTransferReportService.exportAccountTransferReport({
+      startDate,
+      endDate,
+      search,
+      page,
+      limit,
+      format,
+    });
+    if (response.isCsv) {
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename=account-credit-transfers.csv');
+      return sendCsv(res, response.csv);
+    }
+    return res.json({ data: response.data, pagination: response.pagination });
+  } catch (error) {
+    const status = error.statusCode || (String(error.message).includes('MongoDB') ? 503 : 500);
+    return res.status(status).json({ message: error.message });
+  }
+};
+
+const exportActiveAccountsReport = async (req, res) => {
+  try {
+    const { search, status = 'ACTIVE', page = 1, limit = 20, format = 'json' } = req.query;
+
+    if (format === 'csv') {
+      const normalizedStatus = String(status).toUpperCase();
+      const filename = normalizedStatus === 'TERMINATED'
+        ? 'terminated-accounts.csv'
+        : normalizedStatus === 'ALL'
+          ? 'active-and-terminated-accounts.csv'
+          : 'active-accounts.csv';
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename=${filename}`);
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200);
+      await activeAccountsReportService.writeActiveAccountsCsv(res, { search, status });
+      return;
+    }
+
+    const response = await activeAccountsReportService.exportActiveAccountsReport({
+      search,
+      status,
+      page,
+      limit,
+      format,
+    });
 
     return res.json({
       data: response.data,
@@ -1558,9 +1653,12 @@ module.exports = {
   exportOrganizationDeviceReport,
   exportSubscriptionStateReport,
   exportInactiveCustomerGroupsReport,
+  exportSixMonthSubscriptionReport,
   exportOttTagReport,
   exportDhiraaguInvoiceReport,
   exportFinanceDisconnectedReport,
   exportFinanceFutureDisconnectionReport,
   exportFinanceActiveCustomerReport,
+  exportAccountTransferReport,
+  exportActiveAccountsReport,
 }
