@@ -40,7 +40,13 @@ router.get('/hdcReports', billingReportController.exportContactProfilesWithHdc);
 
 router.get('/crm-reports/organization-devices', billingReportController.exportOrganizationDeviceReport);
 
+router.get('/sales-reports/contact-tags', billingReportController.listContactTags);
+
 router.get('/sales-reports/active-subscriptions', billingReportController.exportActiveSubscriptionReport);
+
+router.get('/sales-reports/disconnected', billingReportController.exportDisconnectedReport);
+
+router.get('/sales-reports/new-connections', billingReportController.exportNewConnectionReport);
 
 router.get('/sales-reports/subscription-state', billingReportController.exportSubscriptionStateReport);
 

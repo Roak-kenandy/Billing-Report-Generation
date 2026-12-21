@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const { isMongoConnected } = require('../config/db');
+const { ensureSnapshotReady, isSnapshotReady, getAllContacts } = require('../utils/crmSnapshotCache');
 
 const AGG_OPTS = { maxTimeMS: 600000, allowDiskUse: true };
 const ACCOUNT_STATES = ['ACTIVE', 'TERMINATED'];
@@ -311,7 +312,36 @@ const CONTACT_PROJECTION = {
     'location.city': 1,
 };
 
+const contactMatches = (doc, match) => {
+    const status = match['account.life_cycle_state'];
+    if (status?.$in) {
+        if (!status.$in.includes(doc.account?.life_cycle_state)) return false;
+    } else if (status && doc.account?.life_cycle_state !== status) {
+        return false;
+    }
+    if (match.$or) {
+        const regex = match.$or[0]?.['account.number'];
+        if (!regex) return true;
+        const haystack = [
+            doc.account?.number,
+            doc.profile?.name,
+            doc.profile?.code,
+            Array.isArray(doc.phone) ? doc.phone.join(' ') : doc.phone,
+            `${doc.demographics?.first_name || ''} ${doc.demographics?.last_name || ''}`,
+        ].map((value) => String(value || ''));
+        return haystack.some((value) => regex.test(value));
+    }
+    return true;
+};
+
 const loadContacts = async (collection, match, useStatusIndex) => {
+    if (isSnapshotReady()) {
+        return [...getAllContacts().values()]
+            .filter((doc) => contactMatches(doc, match))
+            .map(shapeContact)
+            .sort((a, b) => String(a['Account Number']).localeCompare(String(b['Account Number']), undefined, { numeric: true }));
+    }
+
     const options = { projection: CONTACT_PROJECTION };
     if (useStatusIndex) options.hint = 'idx_account_status_number';
     let docs;
@@ -391,6 +421,7 @@ const buildCsvRows = async (collection, match) => {
 
 const writeActiveAccountsCsv = async (res, filters = {}) => {
     assertMongoConnected();
+    await ensureSnapshotReady();
     const status = resolveStatus(filters.status);
     const collection = mongoose.connection.db.collection('ContactProfiles');
     res.write(`${CSV_FIELDS.join(',')}\n`);

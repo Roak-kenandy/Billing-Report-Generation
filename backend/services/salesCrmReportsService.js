@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const { parse } = require('json2csv');
 const { isMongoConnected } = require('../config/db');
+const { loadContactsByIds, loadDevicesByOwnerIds } = require('../utils/crmBatchLoad');
+const { ensureSnapshotReady } = require('../utils/crmSnapshotCache');
 
 const AGG_OPTS = { maxTimeMS: 600000, allowDiskUse: true };
 
@@ -181,10 +183,11 @@ const getBalance = (account) => {
     return Number(balance) || 0;
 };
 
-const buildContactMatchAfterLookup = ({ search, atoll, island }) => {
+const buildContactMatchAfterLookup = ({ search, atoll, island, tagId }) => {
     const match = {};
     if (atoll) match['contact.location.province'] = atoll;
     if (island) match['contact.location.city'] = island;
+    if (tagId) match['contact.tags.id'] = tagId;
     if (search) {
         match.$or = [
             { 'contact.profile.name': { $regex: search, $options: 'i' } },
@@ -274,6 +277,7 @@ const buildGroupedActivePipeline = ({
     search,
     atoll,
     island,
+    tagId,
 }) => {
     const pipeline = [
         {
@@ -314,7 +318,7 @@ const buildGroupedActivePipeline = ({
         { $unwind: '$contact' },
     ];
 
-    const contactMatch = buildContactMatchAfterLookup({ search, atoll, island });
+    const contactMatch = buildContactMatchAfterLookup({ search, atoll, island, tagId });
     if (Object.keys(contactMatch).length > 0) {
         pipeline.push({ $match: contactMatch });
     }
@@ -393,6 +397,7 @@ const buildGroupedServicePipeline = ({
     search,
     atoll,
     island,
+    tagId,
 }) => {
     if (reportType === 'disconnected') {
         return buildGroupedDisconnectedPipeline({
@@ -410,6 +415,7 @@ const buildGroupedServicePipeline = ({
         search,
         atoll,
         island,
+        tagId,
     });
 };
 
@@ -516,6 +522,97 @@ const mapDisconnectedRow = (entry) => {
     };
 };
 
+const groupedCsvCache = new Map();
+const GROUPED_CSV_TTL_MS = 10 * 60 * 1000;
+
+const groupedCsvCacheKey = (filters, reportType) => JSON.stringify({
+    reportType,
+    startDate: filters.startDate || '',
+    endDate: filters.endDate || '',
+    search: filters.search || '',
+    atoll: filters.atoll || '',
+    island: filters.island || '',
+    tagId: filters.tagId || '',
+});
+
+const contactMatchesFilters = (contact, { search, atoll, island, tagId }) => {
+    if (!contact) return false;
+    if (atoll && contact.location?.province !== atoll) return false;
+    if (island && contact.location?.city !== island) return false;
+    if (tagId && !(contact.tags || []).some((tag) => tag?.id === tagId)) return false;
+    if (search) {
+        const term = String(search).trim().toLowerCase();
+        if (term) {
+            const haystack = [
+                contact.profile?.name,
+                contact.account?.number,
+                contact.profile?.code,
+            ].map((value) => String(value || '').toLowerCase());
+            if (!haystack.some((value) => value.includes(term))) return false;
+        }
+    }
+    return true;
+};
+
+const fetchGroupedServiceReportCsv = async (filters, reportType, mapRow) => {
+    const cacheKey = groupedCsvCacheKey(filters, reportType);
+    const cached = groupedCsvCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < GROUPED_CSV_TTL_MS) {
+        return cached.payload;
+    }
+
+    const { startTimestamp, endTimestamp } = getDateRangeTimestamps(filters.startDate, filters.endDate);
+    const pipeline = buildGroupedServicePipeline({
+        reportType,
+        startTimestamp,
+        endTimestamp,
+        search: '',
+        atoll: '',
+        island: '',
+        tagId: '',
+    }).filter((stage) => {
+        if (stage.$lookup || stage.$sort) return false;
+        if (stage.$unwind === '$contact' || stage.$unwind?.path === '$contact') return false;
+        if (stage.$match && (stage.$match.$or || stage.$match['contact.location.province'] || stage.$match['contact.location.city'] || stage.$match['contact.tags.id'])) {
+            return false;
+        }
+        return true;
+    });
+
+    await ensureSnapshotReady();
+    const grouped = await mongoose.connection.db.collection('Subscriptions')
+        .aggregate(pipeline, AGG_OPTS).toArray();
+    const contactIds = grouped.map((row) => row._id).filter(Boolean);
+    const [contacts, devices] = await Promise.all([
+        loadContactsByIds(contactIds),
+        loadDevicesByOwnerIds(contactIds),
+    ]);
+
+    const tagId = reportType === 'active' ? String(filters.tagId || '').trim() : '';
+    const results = grouped
+        .map((row) => ({
+            ...row,
+            contact: contacts.get(row._id) || null,
+            devices: devices.get(row._id) || [],
+        }))
+        .filter((row) => contactMatchesFilters(row.contact, {
+            search: filters.search,
+            atoll: filters.atoll,
+            island: filters.island,
+            tagId,
+        }))
+        .sort((a, b) => String(a.contact?.account?.number || '').localeCompare(
+            String(b.contact?.account?.number || ''),
+            undefined,
+            { numeric: true }
+        ))
+        .map((row) => mapRow(mapGroupedEntry(row)));
+
+    const payload = { isCsv: true, csv: parse(results), data: results };
+    groupedCsvCache.set(cacheKey, { at: Date.now(), payload });
+    return payload;
+};
+
 const fetchGroupedServiceReport = async (filters, reportType, mapRow) => {
     requireDateRange(filters.startDate, filters.endDate);
     const { startTimestamp, endTimestamp } = getDateRangeTimestamps(filters.startDate, filters.endDate);
@@ -530,16 +627,13 @@ const fetchGroupedServiceReport = async (filters, reportType, mapRow) => {
         search: filters.search,
         atoll: filters.atoll,
         island: filters.island,
+        tagId: reportType === 'active' ? String(filters.tagId || '').trim() : '',
     });
 
     const deviceLookup = reportType === 'active' ? ALL_DEVICES_LOOKUP : DEVICE_LOOKUP;
 
     if (isCsv) {
-        const pipeline = [...basePipeline, deviceLookup];
-        const rows = await mongoose.connection.db.collection('Subscriptions')
-            .aggregate(pipeline, AGG_OPTS).toArray();
-        const results = rows.map((row) => mapRow(mapGroupedEntry(row)));
-        return { isCsv: true, csv: parse(results), data: results };
+        return fetchGroupedServiceReportCsv(filters, reportType, mapRow);
     }
 
     const skip = (page - 1) * limit;
@@ -877,9 +971,36 @@ const exportSubscriptionStateReport = async (filters) => {
     };
 };
 
+let contactTagCache = { at: 0, tags: null };
+const CONTACT_TAG_CACHE_MS = 10 * 60 * 1000;
+
+const listContactTags = async () => {
+    assertMongoConnected();
+    if (contactTagCache.tags && Date.now() - contactTagCache.at < CONTACT_TAG_CACHE_MS) {
+        return contactTagCache.tags;
+    }
+
+    const rows = await mongoose.connection.db.collection('ContactProfiles').aggregate([
+        { $match: { 'tags.0': { $exists: true } } },
+        { $unwind: '$tags' },
+        { $match: { 'tags.id': { $type: 'string', $ne: '' }, 'tags.name': { $type: 'string', $ne: '' } } },
+        { $group: { _id: { id: '$tags.id', name: '$tags.name' }, count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+        { $group: { _id: '$_id.id', name: { $first: '$_id.name' } } },
+        { $sort: { name: 1 } },
+    ], AGG_OPTS).toArray();
+
+    const tags = rows
+        .map((row) => ({ id: row._id, name: row.name }))
+        .filter((tag) => tag.id && tag.name);
+    contactTagCache = { at: Date.now(), tags };
+    return tags;
+};
+
 module.exports = {
     exportActiveSubscriptionReport,
     exportDisconnectedReport,
     exportNewConnectionReport,
     exportSubscriptionStateReport,
+    listContactTags,
 };

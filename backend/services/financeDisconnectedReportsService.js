@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 const { isMongoConnected } = require('../config/db');
+const { loadContactsByIds } = require('../utils/crmBatchLoad');
+const { ensureSnapshotReady } = require('../utils/crmSnapshotCache');
 
 const AGG_OPTS = { maxTimeMS: 600000, allowDiskUse: true };
 const LIVE_STATES = ['EFFECTIVE', 'PAUSED'];
@@ -682,11 +684,169 @@ const mapRow = (row, reportType) => {
   };
 };
 
-const exportReport = async ({
+const csvCell = (value) => {
+  const text = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+};
+
+const csvLine = (row, fields) => fields.map((field) => csvCell(row[field])).join(',');
+
+const CACHE_COLLECTION = 'FinanceConnectionReportRows';
+const CACHE_META = 'FinanceConnectionReportMeta';
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const REPORT_TYPES = ['active', 'disconnected', 'future'];
+const memoryCache = new Map();
+const refreshInFlight = new Map();
+let refreshTimer = null;
+
+const cacheSearchBlob = (row) => [
+  row.Account,
+  row['Contact Code'],
+  row.Phone,
+  row['Email Address'],
+  row['First Name'],
+  row['Middle Name'],
+  row['Last Name'],
+  row['Company Name'],
+].map((value) => String(value || '').toLowerCase()).join(' ');
+
+const rowMatchesCacheFilters = (entry, { search, atoll, island, currentDaysFilter, futureDaysFilter }) => {
+  if (atoll && entry.atoll !== atoll) return false;
+  if (island && entry.island !== island) return false;
+  if (currentDaysFilter !== null && Number(entry.currentRemainingDays) !== currentDaysFilter) return false;
+  if (futureDaysFilter !== null && Number(entry.futureRemainingDays) !== futureDaysFilter) return false;
+  if (search) {
+    const term = String(search).trim().toLowerCase();
+    if (term && !String(entry.searchBlob || '').includes(term)) return false;
+  }
+  return true;
+};
+
+const parseDayFilter = (value, label) => {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  if (!/^\d+$/.test(raw)) {
+    const err = new Error(`${label} must be a whole number of 0 or more.`);
+    err.statusCode = 400;
+    throw err;
+  }
+  return Number(raw);
+};
+
+const buildLiveCacheEntries = async (reportType) => {
+  const todayIndex = Math.floor((Math.floor(Date.now() / 1000) + 5 * 3600) / 86400);
+  const pipeline = buildPipeline(reportType, maldivesTodayStart(), { range: null });
+  if (reportType === 'future') pipeline.push(...forecastStages(todayIndex));
+
+  await ensureSnapshotReady();
+  const docs = await mongoose.connection.db
+    .collection('Subscriptions')
+    .aggregate(pipeline, AGG_OPTS)
+    .toArray();
+  const contacts = await loadContactsByIds(docs.map((doc) => doc._id));
+
+  return docs.map((doc) => {
+    const contact = contacts.get(doc._id) || {};
+    const mapped = mapRow({ ...doc, contact }, reportType);
+    return {
+      reportType,
+      contactId: doc._id,
+      atoll: contact.location?.province || '',
+      island: contact.location?.city || '',
+      searchBlob: cacheSearchBlob(mapped),
+      currentRemainingDays: doc.currentRemainingDays ?? null,
+      futureRemainingDays: doc.futurePackageDays > 0 ? doc.futureRemainingDays : null,
+      row: mapped,
+    };
+  });
+};
+
+const persistCache = async (reportType, entries) => {
+  const db = mongoose.connection.db;
+  await db.collection(CACHE_COLLECTION).createIndex({ reportType: 1, generation: 1 });
+  await db.collection(CACHE_META).createIndex({ reportType: 1 }, { unique: true });
+  const generation = Date.now();
+  if (entries.length) {
+    const docs = entries.map((entry) => ({ ...entry, generation }));
+    for (let i = 0; i < docs.length; i += 2000) {
+      await db.collection(CACHE_COLLECTION).insertMany(docs.slice(i, i + 2000), { ordered: false });
+    }
+  }
+  await db.collection(CACHE_META).updateOne(
+    { reportType },
+    { $set: { reportType, generation, generatedAt: new Date(), count: entries.length } },
+    { upsert: true }
+  );
+  await db.collection(CACHE_COLLECTION).deleteMany({ reportType, generation: { $ne: generation } });
+};
+
+const loadCacheFromMongo = async (reportType) => {
+  const db = mongoose.connection.db;
+  const meta = await db.collection(CACHE_META).findOne({ reportType });
+  if (!meta?.generation) return null;
+  const entries = await db.collection(CACHE_COLLECTION)
+    .find({ reportType, generation: meta.generation })
+    .project({ _id: 0, generation: 0 })
+    .toArray();
+  if (!entries.length && meta.count) return null;
+  const cached = {
+    generation: meta.generation,
+    generatedAt: new Date(meta.generatedAt).getTime() || Date.now(),
+    entries,
+  };
+  memoryCache.set(reportType, cached);
+  return cached;
+};
+
+const refreshReportCache = async (reportType) => {
+  if (refreshInFlight.has(reportType)) return refreshInFlight.get(reportType);
+  const job = (async () => {
+    const started = Date.now();
+    const entries = await buildLiveCacheEntries(reportType);
+    memoryCache.set(reportType, { generation: Date.now(), generatedAt: Date.now(), entries });
+    await persistCache(reportType, entries);
+    console.log(`Finance ${reportType} report cache refreshed: ${entries.length} rows in ${Date.now() - started} ms`);
+    return memoryCache.get(reportType);
+  })().finally(() => refreshInFlight.delete(reportType));
+  refreshInFlight.set(reportType, job);
+  return job;
+};
+
+const ensureReportCache = async (reportType) => {
+  const current = memoryCache.get(reportType) || await loadCacheFromMongo(reportType);
+  if (current?.entries) {
+    if (Date.now() - current.generatedAt > CACHE_TTL_MS) {
+      refreshReportCache(reportType).catch((err) => {
+        console.error(`Finance ${reportType} report cache refresh failed:`, err.message);
+      });
+    }
+    return current;
+  }
+  return refreshReportCache(reportType);
+};
+
+const startCacheRefresh = () => {
+  if (!isMongoConnected() || refreshTimer) return;
+  const run = () => {
+    REPORT_TYPES.reduce(
+      (chain, reportType) => chain
+        .then(() => loadCacheFromMongo(reportType))
+        .then(() => refreshReportCache(reportType))
+        .catch((err) => {
+          console.error(`Finance ${reportType} report cache refresh failed:`, err.message);
+        }),
+      Promise.resolve()
+    );
+  };
+  run();
+  refreshTimer = setInterval(run, CACHE_TTL_MS);
+  if (typeof refreshTimer.unref === 'function') refreshTimer.unref();
+};
+
+const readCachedReport = async ({
   reportType,
   search = '',
-  startDate,
-  endDate,
   remainingDays,
   futureRemainingDays,
   atoll = '',
@@ -695,78 +855,27 @@ const exportReport = async ({
   limit = 10,
   format = 'json',
 }) => {
-  assertMongoConnected();
-  if (!COLUMNS[reportType]) {
-    const err = new Error('Unknown report type');
-    err.statusCode = 400;
-    throw err;
+  const cache = await ensureReportCache(reportType);
+  const currentDaysFilter = reportType === 'future' ? parseDayFilter(remainingDays, 'Remaining days') : null;
+  const futureDaysFilter = reportType === 'future' ? parseDayFilter(futureRemainingDays, 'Future remaining days') : null;
+  const filtered = (cache.entries || []).filter((entry) => rowMatchesCacheFilters(entry, {
+    search,
+    atoll,
+    island,
+    currentDaysFilter,
+    futureDaysFilter,
+  }));
+
+  if (format !== 'json') {
+    return { fields: COLUMNS[reportType], rows: filtered.map((entry) => entry.row), reportType };
   }
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
   const skip = (pageNum - 1) * limitNum;
-  const fields = COLUMNS[reportType];
-  const contactMatch = buildContactMatch({ search, atoll, island });
-  const hasContactFilter = Object.keys(contactMatch).length > 0;
-  const range = null;
-  const parseDayFilter = (value, label) => {
-    const raw = String(value ?? '').trim();
-    if (!raw) return null;
-    if (!/^\d+$/.test(raw)) {
-      const err = new Error(`${label} must be a whole number of 0 or more.`);
-      err.statusCode = 400;
-      throw err;
-    }
-    return Number(raw);
-  };
-  const currentDaysFilter = reportType === 'future' ? parseDayFilter(remainingDays, 'Remaining days') : null;
-  const futureDaysFilter = reportType === 'future' ? parseDayFilter(futureRemainingDays, 'Future remaining days') : null;
-  const todayIndex = Math.floor((Math.floor(Date.now() / 1000) + 5 * 3600) / 86400);
-  const pipeline = buildPipeline(reportType, maldivesTodayStart(), { range });
-  const needsForecastBeforePage = reportType === 'future' && (hasContactFilter || currentDaysFilter !== null || futureDaysFilter !== null);
-
-  if (hasContactFilter && reportType !== 'future') {
-    pipeline.push(CONTACT_LOOKUP, UNWIND_CONTACT, { $match: contactMatch });
-  }
-  if (needsForecastBeforePage) {
-    pipeline.push(...forecastStages(todayIndex));
-    if (hasContactFilter) pipeline.push({ $match: contactMatch });
-    if (currentDaysFilter !== null) pipeline.push({ $match: { currentRemainingDays: currentDaysFilter } });
-    if (futureDaysFilter !== null) pipeline.push({ $match: { futureRemainingDays: futureDaysFilter } });
-  }
-
-  if (format === 'json') {
-    const pageStages = [{ $skip: skip }, { $limit: limitNum }];
-    if (reportType === 'future' && !needsForecastBeforePage) {
-      pageStages.push(...forecastStages(todayIndex));
-    } else if (!hasContactFilter && reportType !== 'future') {
-      pageStages.push(CONTACT_LOOKUP, UNWIND_CONTACT);
-    }
-    pipeline.push({
-      $facet: {
-        meta: [{ $count: 'total' }],
-        data: pageStages,
-      },
-    });
-  } else if (reportType === 'future' && !needsForecastBeforePage) {
-    pipeline.push(...forecastStages(todayIndex));
-  } else if (!hasContactFilter) {
-    pipeline.push(CONTACT_LOOKUP, UNWIND_CONTACT);
-  }
-
-  if (format !== 'json') {
-    return { pipeline, fields, reportType };
-  }
-
-  const raw = await mongoose.connection.db
-    .collection('Subscriptions')
-    .aggregate(pipeline, AGG_OPTS)
-    .toArray();
-
-  const facet = raw[0] || { meta: [], data: [] };
-  const total = facet.meta?.[0]?.total || 0;
+  const total = filtered.length;
   return {
-    data: (facet.data || []).map((row) => mapRow(row, reportType)),
+    data: filtered.slice(skip, skip + limitNum).map((entry) => entry.row),
     pagination: {
       page: pageNum,
       limit: limitNum,
@@ -776,16 +885,8 @@ const exportReport = async ({
   };
 };
 
-const csvCell = (value) => {
-  const text = value == null ? '' : String(value);
-  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
-  return text;
-};
-
-const csvLine = (row, fields) => fields.map((field) => csvCell(row[field])).join(',');
-
 const streamReport = async (res, params) => {
-  const { pipeline, fields, reportType } = await exportReport({ ...params, format: 'csv' });
+  const { fields, rows } = await readCachedReport({ ...params, format: 'csv' });
   const writeLine = (line) => new Promise((resolve, reject) => {
     const ok = res.write(line);
     if (ok) {
@@ -807,25 +908,30 @@ const streamReport = async (res, params) => {
   await writeLine(`${fields.map(csvCell).join(',')}\n`);
   if (typeof res.flush === 'function') res.flush();
 
-  const cursor = mongoose.connection.db
-    .collection('Subscriptions')
-    .aggregate(pipeline, { ...AGG_OPTS, batchSize: 200 });
-
-  let written = 0;
-  for await (const doc of cursor) {
-    if (res.writableEnded || res.destroyed) {
-      await cursor.close();
-      return;
-    }
-    await writeLine(`${csvLine(mapRow(doc, reportType), fields)}\n`);
-    written += 1;
-    if (written % 100 === 0 && typeof res.flush === 'function') res.flush();
+  for (let i = 0; i < rows.length; i += 1) {
+    if (res.writableEnded || res.destroyed) return;
+    await writeLine(`${csvLine(rows[i], fields)}\n`);
+    if ((i + 1) % 500 === 0 && typeof res.flush === 'function') res.flush();
   }
   res.end();
+};
+
+const exportReport = async (params) => {
+  assertMongoConnected();
+  if (!COLUMNS[params.reportType]) {
+    const err = new Error('Unknown report type');
+    err.statusCode = 400;
+    throw err;
+  }
+  if ((params.format || 'json') === 'json') {
+    return readCachedReport({ ...params, format: 'json' });
+  }
+  return readCachedReport({ ...params, format: 'csv' });
 };
 
 module.exports = {
   exportReport,
   streamReport,
+  startCacheRefresh,
   COLUMNS,
 };

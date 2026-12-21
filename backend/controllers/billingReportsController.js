@@ -20,6 +20,7 @@ const handleSalesCrmReport = (fetchReport, csvFilename) => async (req, res) => {
       atoll,
       island,
       state,
+      tagId,
       page = 1,
       limit = 10,
       format = 'json',
@@ -32,6 +33,7 @@ const handleSalesCrmReport = (fetchReport, csvFilename) => async (req, res) => {
       atoll,
       island,
       state,
+      tagId,
       page,
       limit,
       format,
@@ -59,6 +61,16 @@ const exportActiveSubscriptionReport = handleSalesCrmReport(
   salesCrmReportsService.exportActiveSubscriptionReport,
   'active-subscription-report.csv'
 );
+
+const listContactTags = async (req, res) => {
+  try {
+    const tags = await salesCrmReportsService.listContactTags();
+    return res.json({ data: tags });
+  } catch (error) {
+    const status = error.statusCode || (error.message.includes('MongoDB') ? 503 : 500);
+    return res.status(status).json({ message: error.message });
+  }
+};
 
 const exportDisconnectedReport = handleSalesCrmReport(
   salesCrmReportsService.exportDisconnectedReport,
@@ -1648,6 +1660,7 @@ module.exports = {
   exportOrderInvoiceCSVorJSON,
   exportVipContactProfiles,
   exportActiveSubscriptionReport,
+  listContactTags,
   exportDisconnectedReport,
   exportNewConnectionReport,
   exportOrganizationDeviceReport,

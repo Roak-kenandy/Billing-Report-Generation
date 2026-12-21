@@ -73,6 +73,8 @@
 
 const app = require('./app');
 const db = require('./config/db');
+const financeDisconnectedReportsService = require('./services/financeDisconnectedReportsService');
+const { startSnapshotRefresh } = require('./utils/crmSnapshotCache');
 
 const PORT = process.env.PORT || 3000;
 
@@ -84,6 +86,8 @@ async function startServer() {
     const server = app.listen(PORT, () => {
       if (dbStatus.connected) {
         console.log(`Server is running on port ${PORT}`);
+        startSnapshotRefresh();
+        financeDisconnectedReportsService.startCacheRefresh();
       } else {
         console.log(`Server is running on port ${PORT} (CRM-only mode — MongoDB not connected)`);
       }
